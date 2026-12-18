@@ -5,7 +5,7 @@ on:
 
 jobs:
   build-data-dbr:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - name: Create APFS Data volume and seed firmlink directories
         run: |
