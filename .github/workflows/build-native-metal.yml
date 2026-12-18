@@ -13,11 +13,11 @@ jobs:
           git clone --depth 1 https://github.com/UniXNU/UniXNU.git
           cd UniXNU
           ls -la scripts/build-native-metal-plugin.py || true
-          if [ -f .gitmodules ] && grep -qE "drivers/NativeMetal|kits/AirNir" .gitmodules; then
-            git submodule update --init --recursive --depth 1 -- drivers/NativeMetal kits/AirNir
-          else
-            echo "No submodule entries found for drivers/NativeMetal or kits/AirNir; skipping submodule init."
-          fi
+          git submodule update --init --recursive --depth 1 -- \
+            drivers/NativeMetal \
+            kits/AirNir \
+            drivers/Adreno740 \
+            drivers/GopFramebuffer
 
       - name: Install build tools and build NativeAdrenoMetal.bundle
         env:
@@ -27,6 +27,13 @@ jobs:
         run: |
           set -eo pipefail
           brew install ninja bison
+
+          # 安装预编译 rust-src 与 llvm-tools（内含 llvm-objcopy，无需 brew 编译 llvm）
+          rustup component add rust-src llvm-tools
+          RUST_SYSROOT=$(rustc --print sysroot)
+          RUST_HOST=$(rustc -vV | awk '/^host:/ {print $2}')
+          LLVM_TOOLS_BIN="$RUST_SYSROOT/lib/rustlib/$RUST_HOST/bin"
+          ls -la "$LLVM_TOOLS_BIN/llvm-objcopy"
 
           # 提供满足 Meson 版本号格式 (3 段冒号分隔) 的 glslangValidator 占位
           sudo tee /usr/local/bin/glslangValidator >/dev/null <<'EOF'
@@ -40,10 +47,11 @@ jobs:
           EOF
           sudo chmod +x /usr/local/bin/glslangValidator
 
-          export PATH="/usr/local/opt/bison/bin:/usr/local/opt/flex/bin:/usr/local/bin:$PATH"
+          export PATH="$LLVM_TOOLS_BIN:/usr/local/opt/bison/bin:/usr/local/opt/flex/bin:/usr/local/bin:$PATH"
           export YACC="/usr/local/opt/bison/bin/bison -y"
           bison --version | head -n 1
           bison --version | grep -qE "3\.[7-9]|[4-9]\."
+          which llvm-objcopy
           glslangValidator --version
 
           xcode-select -p || true
