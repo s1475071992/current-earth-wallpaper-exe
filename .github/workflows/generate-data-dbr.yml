@@ -7,15 +7,21 @@ jobs:
   build-data-dbr:
     runs-on: macos-15-intel
     steps:
-      - name: Create APFS Data volume and seed firmlinks + base macOS Data files
+      - name: Create APFS Data volume with proper ownership & permissions
         run: |
           set -e
           hdiutil create -size 512m -layout NONE -fs APFS -volname Data -type UDTO data_raw
           mv data_raw.cdr data_raw.img
           mkdir -p /tmp/data_mnt
-          DEV=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse -owners on -mountpoint /tmp/data_mnt data_raw.img | head -n 1 | awk '{print $1}')
 
-          # 1. All 19 macOS firmlink target directories + /private layout
+          # Attach and enable APFS volume ownership BEFORE writing any files
+          ATTACH_OUT=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse -owners on -mountpoint /tmp/data_mnt data_raw.img)
+          echo "$ATTACH_OUT"
+          DEV=$(echo "$ATTACH_OUT" | head -n 1 | awk '{print $1}')
+          VOL_DEV=$(echo "$ATTACH_OUT" | grep "/tmp/data_mnt" | awk '{print $1}')
+          sudo diskutil enableOwnership "$VOL_DEV"
+
+          # 1. All 19 macOS firmlink target directories + standard /private & /Library layout
           sudo mkdir -p \
             /tmp/data_mnt/AppleInternal \
             /tmp/data_mnt/Applications \
@@ -36,7 +42,12 @@ jobs:
             /tmp/data_mnt/opt \
             /tmp/data_mnt/pkg \
             /tmp/data_mnt/private/var/db/timezone \
-            /tmp/data_mnt/private/var/db/dslocal/nodes/Default \
+            /tmp/data_mnt/private/var/db/dslocal/nodes/Default/users \
+            /tmp/data_mnt/private/var/db/dslocal/nodes/Default/groups \
+            /tmp/data_mnt/private/var/db/dslocal/nodes/Default/config \
+            /tmp/data_mnt/private/var/db/dslocal/nodes/Default/aliases \
+            /tmp/data_mnt/private/var/db/dslocal/nodes/Default/computers \
+            /tmp/data_mnt/private/var/db/dslocal/nodes/Default/networks \
             /tmp/data_mnt/private/var/tmp \
             /tmp/data_mnt/private/var/run \
             /tmp/data_mnt/private/var/log/com.apple.xpc.launchd \
@@ -49,7 +60,7 @@ jobs:
             /tmp/data_mnt/usr/libexec/cups \
             /tmp/data_mnt/usr/share/snmp
 
-          # 2. Seed timezone data for tzinit (pid 21) & base /private/etc files
+          # 2. Seed timezone data & base /private/etc files
           sudo ln -sf /usr/share/zoneinfo.default /tmp/data_mnt/private/var/db/timezone/zoneinfo
           sudo ln -sf /var/db/timezone/zoneinfo/UTC /tmp/data_mnt/private/etc/localtime
           for f in passwd group master.passwd hosts protocols services shells fstab rc.common; do
@@ -57,24 +68,79 @@ jobs:
               sudo cp -a "/private/etc/$f" "/tmp/data_mnt/private/etc/$f"
             fi
           done
-          # Seed full dslocal Default node (users, groups, config, aliases, etc.) for opendirectoryd
-          sudo mkdir -p /tmp/data_mnt/private/var/db/dslocal/nodes/Default/users \
-                        /tmp/data_mnt/private/var/db/dslocal/nodes/Default/groups \
-                        /tmp/data_mnt/private/var/db/dslocal/nodes/Default/config \
-                        /tmp/data_mnt/private/var/db/dslocal/nodes/Default/aliases \
-                        /tmp/data_mnt/private/var/db/dslocal/nodes/Default/computers \
-                        /tmp/data_mnt/private/var/db/dslocal/nodes/Default/networks
+
+          # 3. Seed full dslocal Default node for opendirectoryd
           if [ -d /private/var/db/dslocal/nodes/Default ]; then
             sudo cp -a /private/var/db/dslocal/nodes/Default/. /tmp/data_mnt/private/var/db/dslocal/nodes/Default/ || true
           fi
-          # Remove any huge/machine-specific sqlindex so opendirectoryd rebuilds cleanly on boot
           sudo rm -f /tmp/data_mnt/private/var/db/dslocal/nodes/Default/sqlindex*
-          echo "=== Verify dslocal Default node ==="
-          sudo ls -la /tmp/data_mnt/private/var/db/dslocal/nodes/Default/
-          sudo ls /tmp/data_mnt/private/var/db/dslocal/nodes/Default/users/ | head -n 10
-          sudo ls /tmp/data_mnt/private/var/db/dslocal/nodes/Default/groups/ | head -n 10
 
-          sudo chmod 1777 /tmp/data_mnt/private/tmp /tmp/data_mnt/private/var/tmp /tmp/data_mnt/Users/Shared
+          # 4. Enforce exact macOS standard ownership (root:wheel) and per-directory permissions
+          sudo chown -hR 0:0 /tmp/data_mnt
+
+          # Standard 0755 system directories
+          sudo chmod 0755 \
+            /tmp/data_mnt \
+            /tmp/data_mnt/private \
+            /tmp/data_mnt/private/var \
+            /tmp/data_mnt/private/var/db \
+            /tmp/data_mnt/private/var/db/timezone \
+            /tmp/data_mnt/private/var/folders \
+            /tmp/data_mnt/private/var/run \
+            /tmp/data_mnt/private/var/log \
+            /tmp/data_mnt/private/var/log/com.apple.xpc.launchd \
+            /tmp/data_mnt/private/etc \
+            /tmp/data_mnt/Library \
+            /tmp/data_mnt/Library/Preferences \
+            /tmp/data_mnt/Library/Caches \
+            /tmp/data_mnt/Users
+
+          # Restricted 0700 directories
+          sudo chmod 0700 \
+            /tmp/data_mnt/private/var/root \
+            /tmp/data_mnt/private/var/db/dslocal \
+            /tmp/data_mnt/private/var/db/dslocal/nodes \
+            /tmp/data_mnt/private/var/db/dslocal/nodes/Default
+          sudo find /tmp/data_mnt/private/var/db/dslocal/nodes/Default -type d -exec chmod 0700 {} +
+          sudo find /tmp/data_mnt/private/var/db/dslocal/nodes/Default -type f -name "*.plist" -exec chmod 0600 {} +
+
+          # Sticky 1777 shared/temp directories
+          sudo chmod 1777 \
+            /tmp/data_mnt/private/tmp \
+            /tmp/data_mnt/private/var/tmp \
+            /tmp/data_mnt/Users/Shared
+
+          hdiutil detach "$DEV"
+
+      - name: Remount & verify ownership, permissions, and fsck_apfs
+        run: |
+          set -e
+          ATTACH_OUT=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -readonly -nobrowse -owners on -mountpoint /tmp/data_mnt data_raw.img)
+          DEV=$(echo "$ATTACH_OUT" | head -n 1 | awk '{print $1}')
+
+          echo "=== Remounted stat verification (uid:gid mode path) ==="
+          for p in \
+            /tmp/data_mnt \
+            /tmp/data_mnt/private \
+            /tmp/data_mnt/private/tmp \
+            /tmp/data_mnt/private/var \
+            /tmp/data_mnt/private/var/tmp \
+            /tmp/data_mnt/private/var/root \
+            /tmp/data_mnt/private/var/db \
+            /tmp/data_mnt/private/var/db/dslocal \
+            /tmp/data_mnt/private/var/db/dslocal/nodes/Default \
+            /tmp/data_mnt/private/var/folders \
+            /tmp/data_mnt/private/var/run \
+            /tmp/data_mnt/private/var/log \
+            /tmp/data_mnt/private/etc \
+            /tmp/data_mnt/Library/Preferences \
+            /tmp/data_mnt/Library/Caches \
+            /tmp/data_mnt/Users/Shared; do
+            OUT=$(sudo stat -f "%u:%g %Op %N" "$p")
+            echo "  $OUT"
+            echo "$OUT" | grep -q "^0:0 " || { echo "ERROR: $p is not owned by 0:0 (root:wheel)!"; exit 1; }
+          done
+
           hdiutil detach "$DEV"
           DEV2=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount -nobrowse data_raw.img | head -n 1 | awk '{print $1}')
           fsck_apfs -n "$DEV2"
