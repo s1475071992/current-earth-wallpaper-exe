@@ -57,16 +57,22 @@ jobs:
               sudo cp -a "/private/etc/$f" "/tmp/data_mnt/private/etc/$f"
             fi
           done
-          # Seed basic dslocal users/groups if present
-          if [ -d /private/var/db/dslocal/nodes/Default/users ]; then
-            sudo mkdir -p /tmp/data_mnt/private/var/db/dslocal/nodes/Default/users /tmp/data_mnt/private/var/db/dslocal/nodes/Default/groups
-            for u in root.plist daemon.plist nobody.plist _windowserver.plist _mbsetupuser.plist _securityagent.plist; do
-              [ -f "/private/var/db/dslocal/nodes/Default/users/$u" ] && sudo cp -a "/private/var/db/dslocal/nodes/Default/users/$u" /tmp/data_mnt/private/var/db/dslocal/nodes/Default/users/ || true
-            done
-            for g in wheel.plist staff.plist admin.plist everyone.plist _windowserver.plist; do
-              [ -f "/private/var/db/dslocal/nodes/Default/groups/$g" ] && sudo cp -a "/private/var/db/dslocal/nodes/Default/groups/$g" /tmp/data_mnt/private/var/db/dslocal/nodes/Default/groups/ || true
-            done
+          # Seed full dslocal Default node (users, groups, config, aliases, etc.) for opendirectoryd
+          sudo mkdir -p /tmp/data_mnt/private/var/db/dslocal/nodes/Default/users \
+                        /tmp/data_mnt/private/var/db/dslocal/nodes/Default/groups \
+                        /tmp/data_mnt/private/var/db/dslocal/nodes/Default/config \
+                        /tmp/data_mnt/private/var/db/dslocal/nodes/Default/aliases \
+                        /tmp/data_mnt/private/var/db/dslocal/nodes/Default/computers \
+                        /tmp/data_mnt/private/var/db/dslocal/nodes/Default/networks
+          if [ -d /private/var/db/dslocal/nodes/Default ]; then
+            sudo cp -a /private/var/db/dslocal/nodes/Default/. /tmp/data_mnt/private/var/db/dslocal/nodes/Default/ || true
           fi
+          # Remove any huge/machine-specific sqlindex so opendirectoryd rebuilds cleanly on boot
+          sudo rm -f /tmp/data_mnt/private/var/db/dslocal/nodes/Default/sqlindex*
+          echo "=== Verify dslocal Default node ==="
+          sudo ls -la /tmp/data_mnt/private/var/db/dslocal/nodes/Default/
+          sudo ls /tmp/data_mnt/private/var/db/dslocal/nodes/Default/users/ | head -n 10
+          sudo ls /tmp/data_mnt/private/var/db/dslocal/nodes/Default/groups/ | head -n 10
 
           sudo chmod 1777 /tmp/data_mnt/private/tmp /tmp/data_mnt/private/var/tmp /tmp/data_mnt/Users/Shared
           hdiutil detach "$DEV"
