@@ -27,15 +27,9 @@ jobs:
         run: |
           set -eo pipefail
           brew install bison ninja
-          GLSLANG_URL=$(curl -sL https://api.github.com/repos/KhronosGroup/glslang/releases/latest | grep -o '"browser_download_url": *"[^"]*osx-Release\.zip"' | head -n 1 | cut -d'"' -f4)
-          curl -fSL "$GLSLANG_URL" -o /tmp/glslang.zip
-          unzip -q -o /tmp/glslang.zip -d /tmp/glslang
-          chmod +x /tmp/glslang/bin/glslangValidator
-          export PATH="/usr/local/opt/bison/bin:/tmp/glslang/bin:$PATH"
+          export PATH="/usr/local/opt/bison/bin:$PATH"
           export YACC="/usr/local/opt/bison/bin/bison -y"
           bison --version | head -n 1
-          which glslangValidator
-          glslangValidator --version | head -n 1
 
           xcode-select -p || true
           xcrun --sdk macosx --show-sdk-path || true
