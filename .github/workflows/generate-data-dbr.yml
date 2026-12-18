@@ -7,18 +7,22 @@ jobs:
   build-data-dbr:
     runs-on: macos-15-intel
     steps:
-      - name: Create APFS Data volume and seed firmlink directories
+      - name: Create APFS Data volume and seed firmlinks + base macOS Data files
         run: |
           set -e
           hdiutil create -size 512m -layout NONE -fs APFS -volname Data -type UDTO data_raw
           mv data_raw.cdr data_raw.img
           mkdir -p /tmp/data_mnt
           DEV=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse -owners on -mountpoint /tmp/data_mnt data_raw.img | head -n 1 | awk '{print $1}')
-          # Create all 19 macOS firmlink target directories + basic /private layout
+
+          # 1. All 19 macOS firmlink target directories + /private layout
           sudo mkdir -p \
             /tmp/data_mnt/AppleInternal \
             /tmp/data_mnt/Applications \
-            /tmp/data_mnt/Library \
+            /tmp/data_mnt/Library/Preferences \
+            /tmp/data_mnt/Library/Caches \
+            /tmp/data_mnt/Library/Logs \
+            /tmp/data_mnt/Library/Keychains \
             /tmp/data_mnt/System/Library/Caches \
             /tmp/data_mnt/System/Library/Assets \
             /tmp/data_mnt/System/Library/PreinstalledAssets \
@@ -26,22 +30,45 @@ jobs:
             /tmp/data_mnt/System/Library/PreinstalledAssetsV2 \
             /tmp/data_mnt/System/Library/CoreServices/CoreTypes.bundle/Contents/Library \
             /tmp/data_mnt/System/Library/Speech \
-            /tmp/data_mnt/Users \
+            /tmp/data_mnt/Users/Shared \
             /tmp/data_mnt/Volumes \
             /tmp/data_mnt/cores \
             /tmp/data_mnt/opt \
             /tmp/data_mnt/pkg \
-            /tmp/data_mnt/private/var/db \
+            /tmp/data_mnt/private/var/db/timezone \
+            /tmp/data_mnt/private/var/db/dslocal/nodes/Default \
             /tmp/data_mnt/private/var/tmp \
             /tmp/data_mnt/private/var/run \
-            /tmp/data_mnt/private/var/log \
+            /tmp/data_mnt/private/var/log/com.apple.xpc.launchd \
             /tmp/data_mnt/private/var/root \
+            /tmp/data_mnt/private/var/folders \
+            /tmp/data_mnt/private/var/empty \
             /tmp/data_mnt/private/tmp \
             /tmp/data_mnt/private/etc \
             /tmp/data_mnt/usr/local \
             /tmp/data_mnt/usr/libexec/cups \
             /tmp/data_mnt/usr/share/snmp
-          sudo chmod 1777 /tmp/data_mnt/private/tmp /tmp/data_mnt/private/var/tmp
+
+          # 2. Seed timezone data for tzinit (pid 21) & base /private/etc files
+          sudo ln -sf /usr/share/zoneinfo.default /tmp/data_mnt/private/var/db/timezone/zoneinfo
+          sudo ln -sf /var/db/timezone/zoneinfo/UTC /tmp/data_mnt/private/etc/localtime
+          for f in passwd group master.passwd hosts protocols services shells fstab rc.common; do
+            if [ -f "/private/etc/$f" ]; then
+              sudo cp -a "/private/etc/$f" "/tmp/data_mnt/private/etc/$f"
+            fi
+          done
+          # Seed basic dslocal users/groups if present
+          if [ -d /private/var/db/dslocal/nodes/Default/users ]; then
+            sudo mkdir -p /tmp/data_mnt/private/var/db/dslocal/nodes/Default/users /tmp/data_mnt/private/var/db/dslocal/nodes/Default/groups
+            for u in root.plist daemon.plist nobody.plist _windowserver.plist _mbsetupuser.plist _securityagent.plist; do
+              [ -f "/private/var/db/dslocal/nodes/Default/users/$u" ] && sudo cp -a "/private/var/db/dslocal/nodes/Default/users/$u" /tmp/data_mnt/private/var/db/dslocal/nodes/Default/users/ || true
+            done
+            for g in wheel.plist staff.plist admin.plist everyone.plist _windowserver.plist; do
+              [ -f "/private/var/db/dslocal/nodes/Default/groups/$g" ] && sudo cp -a "/private/var/db/dslocal/nodes/Default/groups/$g" /tmp/data_mnt/private/var/db/dslocal/nodes/Default/groups/ || true
+            done
+          fi
+
+          sudo chmod 1777 /tmp/data_mnt/private/tmp /tmp/data_mnt/private/var/tmp /tmp/data_mnt/Users/Shared
           hdiutil detach "$DEV"
           DEV2=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount -nobrowse data_raw.img | head -n 1 | awk '{print $1}')
           fsck_apfs -n "$DEV2"
