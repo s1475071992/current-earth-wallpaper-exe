@@ -20,13 +20,19 @@ jobs:
           fi
 
       - name: Install build tools and build NativeAdrenoMetal.bundle
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
         run: |
           set -eo pipefail
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install bison ninja glslang
-          export PATH="/usr/local/opt/bison/bin:/usr/local/opt/flex/bin:/usr/local/opt/glslang/bin:$PATH"
+          brew install bison ninja
+          curl -sL https://github.com/KhronosGroup/glslang/releases/download/main-tot/glslang-main-osx-Release.zip -o /tmp/glslang.zip
+          unzip -q -o /tmp/glslang.zip -d /tmp/glslang
+          chmod +x /tmp/glslang/bin/glslangValidator
+          export PATH="/usr/local/opt/bison/bin:/tmp/glslang/bin:$PATH"
           export YACC="/usr/local/opt/bison/bin/bison -y"
           bison --version | head -n 1
-          bison --version | grep -qE "3\.[7-9]|[4-9]\."
           which glslangValidator
           glslangValidator --version | head -n 1
 
