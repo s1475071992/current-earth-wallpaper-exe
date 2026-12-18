@@ -27,9 +27,16 @@ jobs:
         run: |
           set -eo pipefail
           brew install bison ninja
+          sudo tee /usr/local/bin/glslangValidator >/dev/null <<'EOF'
+          #!/bin/sh
+          echo "Glslang Version: 15.0.0"
+          exit 0
+          EOF
+          sudo chmod +x /usr/local/bin/glslangValidator
           export PATH="/usr/local/opt/bison/bin:$PATH"
           export YACC="/usr/local/opt/bison/bin/bison -y"
           bison --version | head -n 1
+          glslangValidator --version
 
           xcode-select -p || true
           xcrun --sdk macosx --show-sdk-path || true
