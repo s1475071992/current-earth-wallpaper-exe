@@ -6,18 +6,73 @@ on:
 jobs:
   build-native-metal:
     runs-on: macos-15-intel
+    timeout-minutes: 30
     steps:
       - name: Checkout UniXNU and submodules
         run: |
           set -euo pipefail
           git clone --depth 1 https://github.com/UniXNU/UniXNU.git
           cd UniXNU
-          ls -la scripts/build-native-metal-plugin.py || true
-          git submodule update --init --recursive --depth 1 -- \
-            drivers/NativeMetal \
-            kits/AirNir \
-            drivers/Adreno740 \
-            drivers/GopFramebuffer
+          test -f scripts/build-native-metal-plugin.py
+
+          SUBMODULES=()
+          for path in drivers/NativeMetal kits/AirNir drivers/Adreno740 drivers/GopFramebuffer; do
+            if [ -f .gitmodules ] && grep -q "path = $path" .gitmodules; then
+              SUBMODULES+=("$path")
+            fi
+          done
+          if [ "${#SUBMODULES[@]}" -gt 0 ]; then
+            git submodule update --init --recursive --depth 1 -- "${SUBMODULES[@]}"
+          fi
+
+      - name: Patch MacOSX15.5.sdk Metal 4 compat shims (fail-fast)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+
+          mm = Path("UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm")
+          if not mm.is_file():
+              sys.exit(f"Missing expected file: {mm}")
+
+          src = mm.read_text()
+          shim = (
+              "#import <Metal/Metal.h>\n"
+              "#ifndef NM_MACOS26_METAL_SHIM\n"
+              "#define NM_MACOS26_METAL_SHIM 1\n"
+              "@interface MTLFunctionReflection : NSObject\n"
+              "@end\n"
+              "typedef NS_ENUM(NSInteger, MTLBufferSparseTier) {\n"
+              "    MTLBufferSparseTierNone = 0,\n"
+              "};\n"
+              "typedef NS_ENUM(NSInteger, MTLTextureSparseTier) {\n"
+              "    MTLTextureSparseTierNone = 0,\n"
+              "};\n"
+              "#endif\n"
+          )
+          if "NM_MACOS26_METAL_SHIM" not in src:
+              if "#import <Metal/Metal.h>" not in src:
+                  sys.exit("Anchor '#import <Metal/Metal.h>' not found in NativeAdrenoMetalV2.mm")
+              src = src.replace("#import <Metal/Metal.h>", shim, 1)
+              mm.write_text(src)
+              print("Patched NativeAdrenoMetalV2.mm successfully.")
+
+          py = Path("UniXNU/scripts/build-native-metal-plugin.py")
+          psrc = py.read_text()
+          flag = '"-bundle",'
+          repl = (
+              '"-bundle", '
+              '"-Wl,-U,_OBJC_CLASS_$_MTLFunctionReflection", '
+              '"-Wl,-U,_OBJC_METACLASS_$_MTLFunctionReflection",'
+          )
+          if "_OBJC_CLASS_$_MTLFunctionReflection" not in psrc:
+              if flag not in psrc:
+                  sys.exit("Anchor '\"-bundle\",' not found in build-native-metal-plugin.py")
+              psrc = psrc.replace(flag, repl, 1)
+              py.write_text(psrc)
+              print("Patched build-native-metal-plugin.py linker flags successfully.")
+          PY
 
       - name: Install build tools and build NativeAdrenoMetal.bundle
         env:
@@ -26,21 +81,21 @@ jobs:
           HOMEBREW_NO_INSTALL_UPGRADE: "1"
         run: |
           set -eo pipefail
-          brew install ninja bison
+          brew list bison >/dev/null 2>&1 || brew install bison
+          brew list ninja >/dev/null 2>&1 || brew install ninja
 
-          # 安装预编译 rust-src 与 llvm-tools（内含 llvm-objcopy，无需 brew 编译 llvm）
           rustup component add rust-src llvm-tools
           RUST_SYSROOT=$(rustc --print sysroot)
           RUST_HOST=$(rustc -vV | awk '/^host:/ {print $2}')
           LLVM_TOOLS_BIN="$RUST_SYSROOT/lib/rustlib/$RUST_HOST/bin"
-          ls -la "$LLVM_TOOLS_BIN/llvm-objcopy"
+          test -x "$LLVM_TOOLS_BIN/llvm-objcopy"
 
-          # 提供满足 Meson 版本号格式 (3 段冒号分隔) 的 glslangValidator 占位
+          sudo mkdir -p /usr/local/bin
           sudo tee /usr/local/bin/glslangValidator >/dev/null <<'EOF'
           #!/bin/sh
           if [ "$1" = "--version" ] || [ "$1" = "-v" ]; then
             echo "Glslang Version: 11:15.0.0"
-            echo "ESSL Version: OpenGL ES GLSL 3.20 glslang Khronos. 11.15.0"
+            echo "ESSL Version: OpenGL ES GLSL 3.20 glslang Khronos. 11:15.0"
             exit 0
           fi
           exit 0
