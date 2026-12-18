@@ -21,19 +21,19 @@ jobs:
 
       - name: Check toolchain and build NativeAdrenoMetal.bundle
         run: |
-          set -euo pipefail
+          set -eo pipefail
           xcode-select -p || true
           xcrun --sdk macosx --show-sdk-path || true
           cd UniXNU
 
-          ARCH_ARGS=()
+          EXTRA_ARGS=""
           if python3 scripts/build-native-metal-plugin.py --help 2>&1 | grep -q -- "--arch"; then
-            ARCH_ARGS+=(--arch arm64e)
+            EXTRA_ARGS="--arch arm64e"
           fi
 
           ARCHS=arm64e \
           LLVM_TARGET_TRIPLE=arm64e-apple-macos \
-          python3 scripts/build-native-metal-plugin.py --source drivers/NativeMetal "${ARCH_ARGS[@]}"
+          python3 scripts/build-native-metal-plugin.py --source drivers/NativeMetal $EXTRA_ARGS
 
           echo "=== Verify built bundle ==="
           test -d build && find build -maxdepth 5 -iname "*NativeAdrenoMetal*" || true
