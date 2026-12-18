@@ -1,0 +1,69 @@
+name: Build arm64e NativeAdrenoMetal.bundle
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-native-metal:
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout UniXNU and submodules
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/UniXNU/UniXNU.git
+          cd UniXNU
+          ls -la scripts/build-native-metal-plugin.py || true
+          if [ -f .gitmodules ] && grep -qE "drivers/NativeMetal|kits/AirNir" .gitmodules; then
+            git submodule update --init --recursive --depth 1 -- drivers/NativeMetal kits/AirNir
+          else
+            echo "No submodule entries found for drivers/NativeMetal or kits/AirNir; skipping submodule init."
+          fi
+
+      - name: Check toolchain and build NativeAdrenoMetal.bundle
+        run: |
+          set -euo pipefail
+          xcode-select -p || true
+          xcrun --sdk macosx --show-sdk-path || true
+          cd UniXNU
+
+          ARCH_ARGS=()
+          if python3 scripts/build-native-metal-plugin.py --help 2>&1 | grep -q -- "--arch"; then
+            ARCH_ARGS+=(--arch arm64e)
+          fi
+
+          ARCHS=arm64e \
+          LLVM_TARGET_TRIPLE=arm64e-apple-macos \
+          python3 scripts/build-native-metal-plugin.py --source drivers/NativeMetal "${ARCH_ARGS[@]}"
+
+          echo "=== Verify built bundle ==="
+          test -d build && find build -maxdepth 5 -iname "*NativeAdrenoMetal*" || true
+
+          BUNDLE_DIR=$(find "$PWD/build" -type d -name "NativeAdrenoMetal.bundle" | head -n 1)
+          test -n "$BUNDLE_DIR"
+          echo "BUNDLE_DIR=$BUNDLE_DIR"
+
+          BIN="$BUNDLE_DIR/Contents/MacOS/NativeAdrenoMetal"
+          test -f "$BIN"
+
+          file "$BIN"
+          lipo -archs "$BIN"
+          file "$BIN" | grep -q "arm64e"
+
+          codesign -dvv "$BUNDLE_DIR" 2>&1 || true
+          echo "$BUNDLE_DIR" > /tmp/bundle_dir.txt
+
+      - name: Archive bundle preserving symlinks
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR=$(cat /tmp/bundle_dir.txt)
+          test -d "$BUNDLE_DIR"
+          mkdir -p artifact_stage
+          COPYFILE_DISABLE=1 tar -czf artifact_stage/NativeAdrenoMetal.bundle.tar.gz \
+            -C "$(dirname "$BUNDLE_DIR")" "$(basename "$BUNDLE_DIR")"
+          ls -lh artifact_stage/NativeAdrenoMetal.bundle.tar.gz
+
+      - name: Upload NativeAdrenoMetal.bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NativeAdrenoMetal-bundle
+          path: artifact_stage/NativeAdrenoMetal.bundle.tar.gz
