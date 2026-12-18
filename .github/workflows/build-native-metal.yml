@@ -19,14 +19,16 @@ jobs:
             echo "No submodule entries found for drivers/NativeMetal or kits/AirNir; skipping submodule init."
           fi
 
-      - name: Install Bison 3.7+ and build NativeAdrenoMetal.bundle
+      - name: Install build tools and build NativeAdrenoMetal.bundle
         run: |
           set -eo pipefail
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install bison ninja
-          export PATH="/usr/local/opt/bison/bin:/usr/local/opt/flex/bin:$PATH"
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install bison ninja glslang
+          export PATH="/usr/local/opt/bison/bin:/usr/local/opt/flex/bin:/usr/local/opt/glslang/bin:$PATH"
           export YACC="/usr/local/opt/bison/bin/bison -y"
           bison --version | head -n 1
           bison --version | grep -qE "3\.[7-9]|[4-9]\."
+          which glslangValidator
+          glslangValidator --version | head -n 1
 
           xcode-select -p || true
           xcrun --sdk macosx --show-sdk-path || true
