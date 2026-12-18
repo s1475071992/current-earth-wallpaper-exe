@@ -26,16 +26,24 @@ jobs:
           HOMEBREW_NO_INSTALL_UPGRADE: "1"
         run: |
           set -eo pipefail
-          brew install bison ninja
+          brew install ninja bison
+
+          # 提供满足 Meson 版本号格式 (3 段冒号分隔) 的 glslangValidator 占位
           sudo tee /usr/local/bin/glslangValidator >/dev/null <<'EOF'
           #!/bin/sh
-          echo "Glslang Version: 15.0.0"
+          if [ "$1" = "--version" ] || [ "$1" = "-v" ]; then
+            echo "Glslang Version: 11:15.0.0"
+            echo "ESSL Version: OpenGL ES GLSL 3.20 glslang Khronos. 11.15.0"
+            exit 0
+          fi
           exit 0
           EOF
           sudo chmod +x /usr/local/bin/glslangValidator
-          export PATH="/usr/local/opt/bison/bin:$PATH"
+
+          export PATH="/usr/local/opt/bison/bin:/usr/local/opt/flex/bin:/usr/local/bin:$PATH"
           export YACC="/usr/local/opt/bison/bin/bison -y"
           bison --version | head -n 1
+          bison --version | grep -qE "3\.[7-9]|[4-9]\."
           glslangValidator --version
 
           xcode-select -p || true
