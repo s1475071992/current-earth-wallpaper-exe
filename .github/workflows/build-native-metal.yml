@@ -25,11 +25,12 @@ jobs:
             git submodule update --init --recursive --depth 1 -- "${SUBMODULES[@]}"
           fi
 
-      - name: Patch MacOSX15.5.sdk Metal 4 compat shims (fail-fast)
+      - name: Patch MacOSX15.5.sdk Metal 4 compat shims
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
+          import re
           import sys
 
           mm = Path("UniXNU/drivers/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm")
@@ -60,18 +61,18 @@ jobs:
 
           py = Path("UniXNU/scripts/build-native-metal-plugin.py")
           psrc = py.read_text()
-          flag = '"-bundle",'
-          repl = (
-              '"-bundle", '
-              '"-Wl,-U,_OBJC_CLASS_$_MTLFunctionReflection", '
-              '"-Wl,-U,_OBJC_METACLASS_$_MTLFunctionReflection",'
-          )
           if "_OBJC_CLASS_$_MTLFunctionReflection" not in psrc:
-              if flag not in psrc:
-                  sys.exit("Anchor '\"-bundle\",' not found in build-native-metal-plugin.py")
-              psrc = psrc.replace(flag, repl, 1)
-              py.write_text(psrc)
-              print("Patched build-native-metal-plugin.py linker flags successfully.")
+              new_psrc, n = re.subn(
+                  r'(["\'])-bundle\1(?=\s*[,\]])',
+                  r'\1-bundle\1, "-Wl,-U,_OBJC_CLASS_$_MTLFunctionReflection", "-Wl,-U,_OBJC_METACLASS_$_MTLFunctionReflection"',
+                  psrc,
+                  count=1,
+              )
+              if n > 0:
+                  py.write_text(new_psrc)
+                  print("Patched build-native-metal-plugin.py linker flags successfully.")
+              else:
+                  print("Note: '-bundle' list entry not found in build-native-metal-plugin.py; using LDFLAGS fallback.")
           PY
 
       - name: Install build tools and build NativeAdrenoMetal.bundle
@@ -118,6 +119,7 @@ jobs:
             EXTRA_ARGS="--arch arm64e"
           fi
 
+          LDFLAGS="-Wl,-U,_OBJC_CLASS_$_MTLFunctionReflection -Wl,-U,_OBJC_METACLASS_$_MTLFunctionReflection ${LDFLAGS:-}" \
           ARCHS=arm64e \
           LLVM_TARGET_TRIPLE=arm64e-apple-macos \
           python3 scripts/build-native-metal-plugin.py --source drivers/NativeMetal $EXTRA_ARGS
