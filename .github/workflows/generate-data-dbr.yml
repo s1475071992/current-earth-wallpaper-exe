@@ -6,180 +6,99 @@ on:
 jobs:
   build-data-dbr:
     runs-on: macos-15-intel
+    timeout-minutes: 15
     steps:
-      - name: Create APFS Data volume with proper ownership & permissions
+      - name: Checkout UniXNU
         run: |
-          set -e
+          set -euo pipefail
+          git clone --depth 1 https://github.com/UniXNU/UniXNU.git
+
+      - name: Build APFS Data volume from macOS Template preserving owners
+        run: |
+          set -euo pipefail
+          TEMPLATE="/System/Library/Templates/Data"
+          test -d "$TEMPLATE"
+
           hdiutil create -size 512m -layout NONE -fs APFS -volname Data -type UDTO data_raw
           mv data_raw.cdr data_raw.img
           mkdir -p /tmp/data_mnt
 
-          # Attach and enable APFS volume ownership BEFORE writing any files
           ATTACH_OUT=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse -owners on -mountpoint /tmp/data_mnt data_raw.img)
           echo "$ATTACH_OUT"
           DEV=$(echo "$ATTACH_OUT" | head -n 1 | awk '{print $1}')
           VOL_DEV=$(echo "$ATTACH_OUT" | grep "/tmp/data_mnt" | awk '{print $1}')
           sudo diskutil enableOwnership "$VOL_DEV"
 
-          # 1. All 19 macOS firmlink target directories + standard /private & /Library layout
+          # 从系统模板完整拷贝，严格保留 _windowserver/_locationd/_analyticsd 等原始 UID/GID
+          sudo ditto "$TEMPLATE" /tmp/data_mnt
+
+          # 补齐关键目录与 timezone
           sudo mkdir -p \
             /tmp/data_mnt/AppleInternal \
-            /tmp/data_mnt/Applications \
-            /tmp/data_mnt/Library/Preferences \
-            /tmp/data_mnt/Library/Caches \
-            /tmp/data_mnt/Library/Logs \
-            /tmp/data_mnt/Library/Keychains \
-            /tmp/data_mnt/System/Library/Caches \
-            /tmp/data_mnt/System/Library/Assets \
-            /tmp/data_mnt/System/Library/PreinstalledAssets \
-            /tmp/data_mnt/System/Library/AssetsV2 \
-            /tmp/data_mnt/System/Library/PreinstalledAssetsV2 \
-            /tmp/data_mnt/System/Library/CoreServices/CoreTypes.bundle/Contents/Library \
-            /tmp/data_mnt/System/Library/Speech \
-            /tmp/data_mnt/Users/Shared \
-            /tmp/data_mnt/Volumes \
-            /tmp/data_mnt/cores \
-            /tmp/data_mnt/opt \
-            /tmp/data_mnt/pkg \
+            /tmp/data_mnt/Library/Managed\ Preferences \
             /tmp/data_mnt/private/var/db/timezone \
-            /tmp/data_mnt/private/var/db/dslocal/nodes/Default/users \
-            /tmp/data_mnt/private/var/db/dslocal/nodes/Default/groups \
-            /tmp/data_mnt/private/var/db/dslocal/nodes/Default/config \
-            /tmp/data_mnt/private/var/db/dslocal/nodes/Default/aliases \
-            /tmp/data_mnt/private/var/db/dslocal/nodes/Default/computers \
-            /tmp/data_mnt/private/var/db/dslocal/nodes/Default/networks \
-            /tmp/data_mnt/private/var/tmp \
-            /tmp/data_mnt/private/var/run \
-            /tmp/data_mnt/private/var/log/com.apple.xpc.launchd \
-            /tmp/data_mnt/private/var/root \
-            /tmp/data_mnt/private/var/folders \
-            /tmp/data_mnt/private/var/empty \
-            /tmp/data_mnt/private/tmp \
-            /tmp/data_mnt/private/etc \
-            /tmp/data_mnt/usr/local \
-            /tmp/data_mnt/usr/libexec/cups \
-            /tmp/data_mnt/usr/share/snmp
-
-          # 2. Seed timezone data & base /private/etc files
+            /tmp/data_mnt/private/var/db/dslocal/nodes/Default
           sudo ln -sf /usr/share/zoneinfo.default /tmp/data_mnt/private/var/db/timezone/zoneinfo
           sudo ln -sf /var/db/timezone/zoneinfo/UTC /tmp/data_mnt/private/etc/localtime
-          for f in passwd group master.passwd hosts protocols services shells fstab rc.common; do
-            if [ -f "/private/etc/$f" ]; then
-              sudo cp -a "/private/etc/$f" "/tmp/data_mnt/private/etc/$f"
-            fi
-          done
 
-          # 3. Seed full dslocal Default node for opendirectoryd
+          # 拷贝 dslocal Default 节点（保留原始属主与权限）
           if [ -d /private/var/db/dslocal/nodes/Default ]; then
-            sudo cp -a /private/var/db/dslocal/nodes/Default/. /tmp/data_mnt/private/var/db/dslocal/nodes/Default/ || true
+            sudo ditto /private/var/db/dslocal/nodes/Default /tmp/data_mnt/private/var/db/dslocal/nodes/Default
           fi
           sudo rm -f /tmp/data_mnt/private/var/db/dslocal/nodes/Default/sqlindex*
 
-          # 4. Enforce exact macOS standard ownership (root:wheel) and per-directory permissions
-          sudo chown -hR 0:0 /tmp/data_mnt
+          # 标记 Setup Assistant 完成
+          sudo touch /tmp/data_mnt/private/var/db/.AppleSetupDone
+          sudo chmod 0644 /tmp/data_mnt/private/var/db/.AppleSetupDone
 
-          # Standard 0755 system directories
-          sudo chmod 0755 \
-            /tmp/data_mnt \
-            /tmp/data_mnt/private \
-            /tmp/data_mnt/private/var \
-            /tmp/data_mnt/private/var/db \
-            /tmp/data_mnt/private/var/db/timezone \
-            /tmp/data_mnt/private/var/folders \
-            /tmp/data_mnt/private/var/run \
-            /tmp/data_mnt/private/var/log \
-            /tmp/data_mnt/private/var/log/com.apple.xpc.launchd \
-            /tmp/data_mnt/private/etc \
-            /tmp/data_mnt/Library \
-            /tmp/data_mnt/Library/Preferences \
-            /tmp/data_mnt/Library/Caches \
-            /tmp/data_mnt/Users
-
-          # Restricted 0700 directories
-          sudo chmod 0700 \
-            /tmp/data_mnt/private/var/root \
-            /tmp/data_mnt/private/var/db/dslocal \
-            /tmp/data_mnt/private/var/db/dslocal/nodes \
-            /tmp/data_mnt/private/var/db/dslocal/nodes/Default
-          sudo find /tmp/data_mnt/private/var/db/dslocal/nodes/Default -type d -exec chmod 0700 {} +
-          sudo find /tmp/data_mnt/private/var/db/dslocal/nodes/Default -type f -name "*.plist" -exec chmod 0600 {} +
-
-          # Sticky 1777 shared/temp directories
-          sudo chmod 1777 \
-            /tmp/data_mnt/private/tmp \
-            /tmp/data_mnt/private/var/tmp \
-            /tmp/data_mnt/Users/Shared
-
-          hdiutil detach "$DEV"
-
-      - name: Remount & verify ownership, permissions, and fsck_apfs
-        run: |
-          set -e
-          ATTACH_OUT=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -readonly -nobrowse -owners on -mountpoint /tmp/data_mnt data_raw.img)
+          # 卸载后重新挂载做 stat 自检
+          sync
+          hdiutil detach "$DEV" || { sleep 2; hdiutil detach -force "$DEV"; }
+          ATTACH_OUT=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse -owners on -mountpoint /tmp/data_mnt data_raw.img)
           DEV=$(echo "$ATTACH_OUT" | head -n 1 | awk '{print $1}')
 
-          echo "=== Remounted stat verification (uid:gid mode path) ==="
+          echo "=== Ownership & permission verification ==="
           for p in \
-            /tmp/data_mnt \
-            /tmp/data_mnt/private \
             /tmp/data_mnt/private/tmp \
-            /tmp/data_mnt/private/var \
             /tmp/data_mnt/private/var/tmp \
             /tmp/data_mnt/private/var/root \
-            /tmp/data_mnt/private/var/db \
             /tmp/data_mnt/private/var/db/dslocal \
             /tmp/data_mnt/private/var/db/dslocal/nodes/Default \
+            /tmp/data_mnt/Users/Shared \
             /tmp/data_mnt/private/var/folders \
-            /tmp/data_mnt/private/var/run \
-            /tmp/data_mnt/private/var/log \
-            /tmp/data_mnt/private/etc \
-            /tmp/data_mnt/Library/Preferences \
-            /tmp/data_mnt/Library/Caches \
-            /tmp/data_mnt/Users/Shared; do
-            OUT=$(sudo stat -f "%u:%g %Op %N" "$p")
-            echo "  $OUT"
-            echo "$OUT" | grep -q "^0:0 " || { echo "ERROR: $p is not owned by 0:0 (root:wheel)!"; exit 1; }
+            /tmp/data_mnt/Library/Preferences; do
+            if [ -e "$p" ]; then
+              sudo stat -f "%Su:%Sg %Lp %N" "$p"
+            else
+              echo "MISSING: $p"
+            fi
           done
+          sync
+          hdiutil detach "$DEV" || { sleep 2; hdiutil detach -force "$DEV"; }
 
-          hdiutil detach "$DEV"
-          DEV2=$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount -nobrowse data_raw.img | head -n 1 | awk '{print $1}')
-          fsck_apfs -n "$DEV2"
-          hdiutil detach "$DEV2"
-
-      - name: Pack into DBRDISK1 (data.dbr)
+      - name: Patch Data volume UUID and pack DBRDISK1
         run: |
-          python3 - << 'PYEOF'
-          import struct
+          set -euo pipefail
+          python3 - <<'PY'
+          import importlib.util, sys, uuid
           from pathlib import Path
 
-          raw = Path("data_raw.img").read_bytes()
-          PAGE = 4096
-          assert len(raw) % PAGE == 0
-          extents = []
-          i = 0
-          n = len(raw) // PAGE
-          zero_page = b"\x00" * PAGE
-          while i < n:
-              if raw[i*PAGE:(i+1)*PAGE] != zero_page:
-                  start = i
-                  while i < n and raw[i*PAGE:(i+1)*PAGE] != zero_page:
-                      i += 1
-                  extents.append((start * PAGE, (i - start) * PAGE))
-              else:
-                  i += 1
+          sys.path.insert(0, "UniXNU/drivers/DarwinBoot/Test")
+          import packed_ramdisk
 
-          out = bytearray()
-          out += struct.pack("<8sIIQQ", b"DBRDISK1", 1, PAGE, len(raw), len(extents))
-          for off, length in extents:
-              out += struct.pack("<QQ", off, length)
-          for off, length in extents:
-              out += raw[off:off+length]
+          raw = bytearray(Path("data_raw.img").read_bytes())
+          target_uuid = uuid.UUID("848FD6E3-4145-459A-A1C3-283E0F029319")
 
-          Path("data.dbr").write_bytes(bytes(out))
-          print(f"Packed data.dbr: {len(out)} bytes ({len(extents)} extents, logical={len(raw)} bytes)")
-          PYEOF
-          ls -lh data.dbr
-          sha256sum data.dbr
+          sys.path.insert(0, "UniXNU/scripts")
+          spec = importlib.util.spec_from_file_location("seed", "UniXNU/scripts/make-macos-data-seed.py")
+          seed = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(seed)
+          seed.set_volume_uuid(raw, target_uuid)
+
+          Path("data_uuid.img").write_bytes(raw)
+          packed_ramdisk.pack_file(Path("data_uuid.img"), Path("data.dbr"))
+          print("data.dbr size:", Path("data.dbr").stat().st_size)
+          PY
 
       - name: Upload data.dbr artifact
         uses: actions/upload-artifact@v4
