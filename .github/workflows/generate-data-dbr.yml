@@ -29,8 +29,14 @@ jobs:
           VOL_DEV=$(echo "$ATTACH_OUT" | grep "/tmp/data_mnt" | awk '{print $1}')
           sudo diskutil enableOwnership "$VOL_DEV"
 
-          # 从系统模板完整拷贝，严格保留 _windowserver/_locationd/_analyticsd 等原始 UID/GID
-          sudo ditto "$TEMPLATE" /tmp/data_mnt
+          # 从系统模板拷贝（保留原始 UID/GID 和权限），跳过撑爆 512MB 的 PreinstalledAssets/AssetsV2 内容
+          sudo tar -C "$TEMPLATE" \
+            --exclude='*/AssetsV2/*' \
+            --exclude='*/PreinstalledAssets/*' \
+            --exclude='*/Assets/*' \
+            -cpf - . | sudo tar -C /tmp/data_mnt -xpf -
+
+          df -h /tmp/data_mnt
 
           # 补齐关键目录与 timezone
           sudo mkdir -p \
